@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doomship Drift</title>
+    <style>
+        body {
+            margin: 0;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Courier New', monospace;
+            color: #0f0;
+            overflow: hidden; /* Prevent scrollbars */
+        }
+        #gameContainer { position: relative; }
+        canvas {
+            image-rendering: pixelated;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: crisp-edges;
+            background: #000;
+            /* Added a subtle border for the viewport */
+            border: 2px solid #080;
+            box-shadow: 0 0 10px rgba(0, 255, 0, 0.5);
+        }
+        #leftHud { position: absolute; top: 10px; left: 10px; font-size: 14px; text-shadow: 0 0 5px #0f0; z-index: 10; }
+        #rightHud { position: absolute; top: 5px; right: 10px; font-size: 12px; text-shadow: 0 0 5px #0f0; z-index: 10; text-align: right; line-height: 1.2; }
+        #rightHud div { margin-bottom: 1px; }
+        #rightHud .bar-container {
+            display: inline-block;
+            vertical-align: middle;
+            margin-left: 5px;
+        }
+        .bar {
+            width: 50px;
+            height: 4px;
+            background: #333;
+            border: 1px solid #666;
+            display: inline-block;
+        }
+        .fill {
+            height: 100%;
+            transition: width 0.1s ease;
+            border-radius: 1px;
+        }
+        #controls { position: absolute; bottom: 10px; left: 10px; font-size: 12px; opacity: 0.7; z-index: 10; }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            display: none;
+            color: #f00;
+            z-index: 20;
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border: 1px solid #f00;
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.5);
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 20px rgba(255, 0, 0, 0.5); }
+            50% { box-shadow: 0 0 30px rgba(255, 0, 0, 0.8); }
+            100% { box-shadow: 0 0 20px rgba(255, 0, 0, 0.5); }
+        }
+        #gameOver h2 {
+            margin: 0 0 10px 0;
+            text-shadow: 0 0 10px #f00;
+            font-size: 24px;
+        }
+        button {
+            padding: 15px 30px;
+            font-family: inherit;
+            font-size: 18px;
+            background: linear-gradient(45deg, #333, #111);
+            color: #0f0;
+            border: 2px solid #0f0;
+            cursor: pointer;
+            border-radius: 5px;
+            box-shadow: 0 0 10px rgba(0, 255, 0, 0.3);
+            transition: all 0.3s;
+        }
+        button:hover {
+            background: linear-gradient(45deg, #0f0, #0a0);
+            color: #000;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.6);
+            transform: scale(1.05);
+        }
+        .warning { color: #f80; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="leftHud">
+            <div>SCORE: <span id="score">0</span></div>
+            <div>HIGH: <span id="highScore">0</span></div>
+        </div>
+        <div id="rightHud">
+            <div>SPEED: <span id="speed">1</span></div>
+            <div>DIST: <span id="dist">0</span></div>
+            <div>FUEL: <span id="fuel">100</span>% <span id="fuelWarn"></span> <div class="bar-container"><div class="bar"><div id="fuelFill" class="fill"></div></div></div></div>
+            <div>COOL: <span id="cool">100</span>% <span id="coolWarn"></span> <div class="bar-container"><div class="bar"><div id="coolFill" class="fill"></div></div></div></div>
+            <div>SHIELD: <span id="shield">0</span>% <div class="bar-container"><div class="bar"><div id="shieldFill" class="fill"></div></div></div></div>
+            <div>OBJS: <span id="objCount">0</span></div>
+        </div>
+        <div id="controls">ARROWS/WASD: Strafe | UP/W: Boost (Ship banks/pitches with movement)</div>
+        <canvas id="gameCanvas" width="320" height="240"></canvas>
+        <div id="gameOver">
+            <h2>GAME OVER</h2>
+            <p>SCORE: <span id="finalScore">0</span></p>
+            <button onclick="restartGame()">RESTART</button>
+        </div>
+    </div>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = false; // Ensure crisp text
+        const scoreEl = document.getElementById('score');
+        const highScoreEl = document.getElementById('highScore');
+        const speedEl = document.getElementById('speed');
+        const distEl = document.getElementById('dist');
+        const fuelEl = document.getElementById('fuel');
+        const coolEl = document.getElementById('cool');
+        const fuelWarnEl = document.getElementById('fuelWarn');
+        const coolWarnEl = document.getElementById('coolWarn');
+        const objCountEl = document.getElementById('objCount');
+        const shieldEl = document.getElementById('shield');
+        const fuelFillEl = document.getElementById('fuelFill');
+        const coolFillEl = document.getElementById('coolFill');
+        const shieldFillEl = document.getElementById('shieldFill');
+        const gameOverEl = document.getElementById('gameOver');
+        const finalScoreEl = document.getElementById('finalScore');
+        // Scale up for fullscreen pixelated view
+        const scale = 2;
+        canvas.style.width = canvas.width * scale + 'px';
+        canvas.style.height = canvas.height * scale + 'px';
+        // Game state
+        let score = 0;
+        let totalDist = 0;
+        let highScore = localStorage.getItem('driftHigh') || 0;
+        highScoreEl.textContent = highScore;
+        let gameSpeed = 1;
+        let gameRunning = true;
+        let gameOverStart = 0;
+        let keys = {};
+        let thrustBoost = 1.2;
+        let fuel = 100;
+        let cooling = 100;
+        let lowFuelWarn = false;
+        let lowCoolWarn = false;
+        let fuelDepleteRate = 0.02;
+        let coolDepleteRate = 0.03;
+        let lastSpawn = 0;
+        let lastObjectX = 0;
+        let spawnCount = 0;
+        let maxObjects = 12;
+        const focal = 200;
+        let particles = [];
+        let exhaustParticles = []; // New: ship exhaust
+        let cameraShake = { x: 0, y: 0 }; // New: camera shake
+        let cameraRoll = 0;
+        let cameraPitch = 0;
+        // Shield power-up state
+        let shieldTime = 0;
+        const shieldDuration = 10;
+        // Player (camera position)
+        const player = { x: 0, y: 0 };
+        // Player target position for smooth steering
+        const targetPlayer = { x: 0, y: 0 };
+        // Game objects
+        let objects = [];
+        let stars = [];
+        let nebulae = [];
+        // Audio context and thrust sound
+        let audioCtx = null;
+        let thrustOscillator = null;
+        let thrustGain = null;
+        let thrustFilter = null;
+        let isBoosting = false;
+        // Init stars
+        for (let i = 0; i < 100; i++) {
+            stars.push({
+                x: (Math.random() - 0.5) * 1000,
+                y: (Math.random() - 0.5) * 1000,
+                z: Math.random() * 1000 + 500,
+                brightness: Math.random()
+            });
+        }
+        // Init nebulae
+        for (let i = 0; i < 3; i++) {
+            const nebula = {
+                x: (Math.random() - 0.5) * 2000 + (i * 800 - 800),
+                y: (Math.random() - 0.5) * 500,
+                z: 2500 + Math.random() * 1500,
+                size: 300 + Math.random() * 200,
+                colorBase: `hsl(${200 + Math.random() * 60}, 50%, ${20 + Math.random() * 20}%)`,
+                particles: []
+            };
+            for (let j = 0; j < 30; j++) {
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * nebula.size;
+                nebula.particles.push({
+                    relX: Math.cos(angle) * dist,
+                    relY: (Math.random() - 0.5) * nebula.size * 0.5,
+                    relZ: Math.sin(angle) * dist * 0.3,
+                    size: Math.random() * 3 + 1,
+                    alpha: Math.random() * 0.6 + 0.2
+                });
+            }
+            nebulae.push(nebula);
+        }
+        // Controls
+        document.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        });
+        document.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+        // Sound functions - Updated for more immersive, less annoying effects
+        function playTone(frequency, duration, type = 'triangle', volume = 0.08, detune = 0) {
+            if (!audioCtx) return;
+            let oscillator = audioCtx.createOscillator();
+            let gainNode = audioCtx.createGain();
+            let filterNode = audioCtx.createBiquadFilter();
+            oscillator.connect(filterNode);
+            filterNode.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            oscillator.frequency.value = frequency;
+            oscillator.type = type;
+            oscillator.detune.value = detune;
+            filterNode.type = 'lowpass';
+            filterNode.frequency.value = 800 + Math.random() * 400; // Softens harsh highs
+            gainNode.gain.setValueAtTime(volume, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration / 1000);
+            oscillator.start(audioCtx.currentTime);
+            oscillator.stop(audioCtx.currentTime + duration / 1000);
+        }
+        function playCollect(type) {
+            let baseFreq = 440; // Default
+            let waveType = 'triangle'; // Smoother wave
+            let duration = 300; // Slightly longer for immersion
+            switch (type) {
+                case 'fuel':
+                    baseFreq = 440; // A, warm tone
+                    waveType = 'sine';
+                    break;
+                case 'coolant':
+                    baseFreq = 523; // C, clear
+                    waveType = 'triangle';
+                    break;
+                case 'shield':
+                    baseFreq = 659; // E, bright
+                    waveType = 'sine';
+                    duration = 400;
+                    break;
+                case 'crystal':
+                    baseFreq = 880; // High A, exciting but soft
+                    waveType = 'triangle';
+                    break;
+            }
+            // Subtle variation with detune for organic feel
+            let freq = baseFreq * (0.95 + Math.random() * 0.1);
+            let detuneVar = (Math.random() - 0.5) * 20;
+            playTone(freq, duration, waveType, 0.15, detuneVar);
+            // Add subtle harmonic for depth
+            setTimeout(() => playTone(freq * 1.5, duration * 0.7, 'sine', 0.05, detuneVar * 0.5), 50);
+        }
+        function playCrash() {
+            // Softer crash: Use noise-like descending tones with lowpass filter
+            for (let i = 0; i < 4; i++) { // Fewer steps for less annoyance
+                setTimeout(() => {
+                    let freq = 250 - i * 60;
+                    let vol = 0.2 - i * 0.04;
+                    playTone(freq, 200, 'sawtooth', vol); // Keep saw but filtered and shorter
+                }, i * 150);
+            }
+            // Add a low rumble for impact
+            setTimeout(() => {
+                playTone(60, 800, 'sine', 0.1);
+            }, 200);
+        }
+        // Movement
+        function updatePlayer(dt) {
+            const strafeSpeed = 200 * dt; // Increased for more responsive movement
+            const lerpFactor = 25 * dt; // Increased for smoother, faster response
+            if (keys['arrowleft'] || keys['a']) targetPlayer.x -= strafeSpeed;
+            if (keys['arrowright'] || keys['d']) targetPlayer.x += strafeSpeed;
+            if (keys['arrowup'] || keys['w']) targetPlayer.y -= strafeSpeed;
+            if (keys['arrowdown'] || keys['s']) targetPlayer.y += strafeSpeed;
+            targetPlayer.x = Math.max(-300, Math.min(300, targetPlayer.x));
+            targetPlayer.y = Math.max(-300, Math.min(300, targetPlayer.y));
+            player.x += (targetPlayer.x - player.x) * lerpFactor;
+            player.y += (targetPlayer.y - player.y) * lerpFactor;
+            // Ship attitude for banking/pitching (not applied to camera/world)
+            const maxTilt = 0.3;
+            cameraRoll = (player.x / 200) * maxTilt;
+            cameraPitch = -(player.y / 200) * maxTilt;
+            const boosting = (keys['arrowup'] || keys['w']) && fuel > 0;
+            if (boosting) {
+                thrustBoost = 1.8;
+                if (!isBoosting && audioCtx) {
+                    isBoosting = true;
+                    thrustOscillator = audioCtx.createOscillator();
+                    thrustGain = audioCtx.createGain();
+                    thrustFilter = audioCtx.createBiquadFilter();
+                    thrustOscillator.connect(thrustFilter);
+                    thrustFilter.connect(thrustGain);
+                    thrustGain.connect(audioCtx.destination);
+                    // Lower, smoother pitch with triangle wave for immersion
+                    thrustOscillator.frequency.value = 60 + gameSpeed * 15;
+                    thrustOscillator.type = 'triangle';
+                    thrustFilter.type = 'lowpass';
+                    thrustFilter.frequency.value = 300 + gameSpeed * 50; // Dynamic filter for depth
+                    thrustGain.gain.value = 0.03; // Lower volume
+                    thrustOscillator.start();
+                } else if (thrustOscillator) {
+                    // Update frequency and filter dynamically
+                    thrustOscillator.frequency.value = 60 + gameSpeed * 15;
+                    thrustFilter.frequency.value = 300 + gameSpeed * 50;
+                }
+            } else {
+                thrustBoost = 1.2;
+                if (isBoosting) {
+                    isBoosting = false;
+                    if (thrustOscillator) {
+                        thrustGain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+                        thrustGain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+                        setTimeout(() => {
+                            if (thrustOscillator) {
+                                thrustOscillator.stop();
+                                thrustOscillator = null;
+                                thrustGain = null;
+                                thrustFilter = null;
+                            }
+                        }, 500);
+                    }
+                }
+            }
+            // Update camera shake (e.g., on boost or low resources)
+            const shakeIntensity = (thrustBoost > 1.2 ? 2 : 0) + (fuel < 20 ? 1 : 0) + (cooling < 20 ? 1 : 0);
+            cameraShake.x = (Math.random() - 0.5) * shakeIntensity * dt * 60;
+            cameraShake.y = (Math.random() - 0.5) * shakeIntensity * dt * 60;
+            cameraShake.x *= 0.9; // Dampen
+            cameraShake.y *= 0.9;
+        }
+        function spawnObject() {
+            const minSpawnInterval = 300 / gameSpeed;
+            const wavePause = spawnCount % 5 === 0 && objects.length > 3;
+            if (Date.now() - lastSpawn > (wavePause ? 2000 : minSpawnInterval) && objects.length < maxObjects) {
+                const rand = Math.random();
+                let objType, color;
+                if (rand < 0.25) {
+                    objType = 'asteroid';
+                    color = '#ff4444';
+                } else if (rand < 0.45) {
+                    objType = 'crystal';
+                    color = '#00aaff';
+                } else if (rand < 0.6) {
+                    objType = 'fuel';
+                    color = '#0f0';
+                } else if (rand < 0.75) {
+                    objType = 'coolant';
+                    color = '#00ffff';
+                } else {
+                    objType = 'shield';
+                    color = '#ffff00';
+                }
+                const baseSize = objType === 'asteroid' ? 50 + gameSpeed * 10 : 20 + gameSpeed * 5;
+                const size = baseSize + Math.random() * 20;
+                let xPos = (Math.random() - 0.5) * 600;
+                let yPos = (Math.random() - 0.5) * 500;
+                const minGap = 150 / gameSpeed;
+                do {
+                    xPos = (Math.random() - 0.5) * 600;
+                    yPos = (Math.random() - 0.5) * 500;
+                } while (objects.some(o => Math.hypot(o.x - xPos, o.y - yPos) < minGap));
+                objects.push({
+                    x: xPos,
+                    y: yPos,
+                    z: 1500 + Math.random() * 500,
+                    type: objType,
+                    size: size,
+                    rotation: 0,
+                    rotationSpeed: Math.random() * 0.05 + 0.01, // New: varied rotation
+                    trail: [], // New: particle trail for objects
+                    color: color
+                });
+                lastSpawn = Date.now();
+                lastObjectX = xPos;
+                spawnCount++;
+            }
+        }
+        function updateHUD() {
+            fuelEl.textContent = Math.floor(fuel);
+            const fuelWidth = (fuel / 100) * 50;
+            fuelFillEl.style.width = fuelWidth + 'px';
+            fuelFillEl.style.backgroundColor = fuel > 50 ? '#0f0' : (fuel > 20 ? '#f80' : '#f00');
+            coolEl.textContent = Math.floor(cooling);
+            const coolWidth = (cooling / 100) * 50;
+            coolFillEl.style.width = coolWidth + 'px';
+            coolFillEl.style.backgroundColor = cooling > 50 ? '#00f' : (cooling > 20 ? '#f80' : '#f00');
+            shieldEl.textContent = Math.floor((shieldTime / shieldDuration) * 100);
+            const shieldWidth = (shieldTime / shieldDuration) * 50;
+            shieldFillEl.style.width = shieldWidth + 'px';
+            shieldFillEl.style.backgroundColor = shieldTime > 0 ? '#00ffff' : '#666';
+        }
+        function updateObjects(dt) {
+            const speed = gameSpeed * thrustBoost * 60 * dt;
+            totalDist += speed;
+            // Update shield timer
+            if (shieldTime > 0) {
+                shieldTime -= dt;
+                if (shieldTime <= 0) shieldTime = 0;
+            }
+            if (gameRunning) {
+                fuel -= fuelDepleteRate * thrustBoost;
+                cooling -= coolDepleteRate * gameSpeed;
+                fuel = Math.max(0, fuel);
+                cooling = Math.max(0, cooling);
+                if (fuel < 20 && !lowFuelWarn) {
+                    lowFuelWarn = true;
+                    fuelWarnEl.textContent = ' - REFUEL!';
+                    fuelWarnEl.className = 'warning';
+                } else if (fuel >= 20) {
+                    lowFuelWarn = false;
+                    fuelWarnEl.textContent = '';
+                    fuelWarnEl.className = '';
+                }
+                if (cooling < 20 && !lowCoolWarn) {
+                    lowCoolWarn = true;
+                    coolWarnEl.textContent = ' - COOL SHIP!';
+                    coolWarnEl.className = 'warning';
+                } else if (cooling >= 20) {
+                    lowCoolWarn = false;
+                    coolWarnEl.textContent = '';
+                    coolWarnEl.className = '';
+                }
+                if (cooling <= 0) {
+                    endGame('OVERHEAT!');
+                    playCrash();
+                    return;
+                }
+                if (fuel <= 0) {
+                    endGame('FUEL OUT!');
+                    playCrash();
+                    return;
+                }
+            }
+            for (let i = objects.length - 1; i >= 0; i--) {
+                const obj = objects[i];
+                obj.z -= speed;
+                obj.rotation += dt * obj.rotationSpeed * 60; // Varied rotation
+                // Update trail
+                if (obj.trail.length < 5) obj.trail.push({ x: obj.x, y: obj.y, z: obj.z, life: 1 });
+                obj.trail.forEach(t => t.life -= dt * 2);
+                obj.trail = obj.trail.filter(t => t.life > 0);
+                if (obj.z <= 0) {
+                    objects.splice(i, 1);
+                    continue;
+                }
+                if (obj.z < 100) {
+                    const distX = obj.x - player.x;
+                    const distY = obj.y - player.y;
+                    const dist = Math.sqrt(distX * distX + distY * distY);
+                    // Increased interaction range: from obj.size / 4 to obj.size * 0.75 for easier collection
+                    if (dist < obj.size * 0.75) {
+                        for (let p = 0; p < 15; p++) { // More particles on collect
+                            particles.push({
+                                x: obj.x,
+                                y: obj.y,
+                                z: obj.z,
+                                vx: (Math.random() - 0.5) * 200,
+                                vy: (Math.random() - 0.5) * 200,
+                                vz: Math.random() * 100 - 50,
+                                life: 1.0,
+                                color: obj.color
+                            });
+                        }
+                        let crashed = false;
+                        if (obj.type === 'crystal') {
+                            gameSpeed += 0.3; // Increased boost
+                            setTimeout(() => gameSpeed = Math.max(1, gameSpeed - 0.3), 7000); // Longer duration
+                            score += 15; // More points
+                            playCollect('crystal');
+                        } else if (obj.type === 'fuel') {
+                            // Increased restoration amount and force UI update
+                            const oldFuel = fuel;
+                            fuel = Math.min(100, fuel + 50);
+                            console.log(`Fuel restored: ${oldFuel} -> ${fuel}`); // Debug log
+                            score += 10;
+                            playCollect('fuel');
+                        } else if (obj.type === 'coolant') {
+                            // Increased restoration amount and force UI update
+                            const oldCool = cooling;
+                            cooling = Math.min(100, cooling + 50);
+                            console.log(`Coolant restored: ${oldCool} -> ${cooling}`); // Debug log
+                            score += 10;
+                            playCollect('coolant');
+                        } else if (obj.type === 'shield') {
+                            shieldTime = shieldDuration;
+                            score += 20;
+                            playCollect('shield');
+                        } else { // asteroid
+                            if (shieldTime > 0) {
+                                // Shield absorbs hit
+                                score += 5; // Bonus for shielded hit
+                                // Varied shield hit sound
+                                let shieldFreq = 300 * (0.9 + Math.random() * 0.2);
+                                playTone(shieldFreq, 300, 'square', 0.1);
+                            } else {
+                                endGame('CRASH!');
+                                playCrash();
+                                return;
+                            }
+                        }
+                        // Always update score and UI after collection
+                        scoreEl.textContent = score;
+                        objects.splice(i, 1);
+                    } else {
+                        objects.splice(i, 1);
+                    }
+                    continue;
+                }
+                if (objects.length > maxObjects) objects.splice(0, 1);
+            }
+            // Update exhaust particles
+            if (thrustBoost > 1.2) {
+                for (let i = 0; i < 2; i++) {
+                    exhaustParticles.push({
+                        x: player.x + (Math.random() - 0.5) * 20,
+                        y: player.y + (Math.random() - 0.5) * 20,
+                        z: 0,
+                        vx: (Math.random() - 0.5) * 50,
+                        vy: (Math.random() - 0.5) * 50,
+                        vz: -gameSpeed * 100,
+                        life: 1.0,
+                        color: `hsl(${30 + Math.random() * 30}, 100%, ${50 + Math.random() * 30}%)`
+                    });
+                }
+            }
+            exhaustParticles = exhaustParticles.filter(p => {
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.z += p.vz * dt;
+                p.life -= dt * 3;
+                return p.life > 0;
+            });
+            particles = particles.filter(p => {
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.z += p.vz * dt;
+                p.life -= dt * 2;
+                return p.life > 0;
+            });
+            stars.forEach(star => star.z -= speed * 0.5);
+            stars = stars.filter(star => star.z > 0);
+            while (stars.length < 100) {
+                stars.push({
+                    x: (Math.random() - 0.5) * 1000,
+                    y: (Math.random() - 0.5) * 1000,
+                    z: 1000,
+                    brightness: Math.random()
+                });
+            }
+            if (score > 0 && score % 200 === 0 && gameSpeed < 3) gameSpeed += 0.1;
+            speedEl.textContent = gameSpeed.toFixed(1);
+            distEl.textContent = Math.floor(totalDist);
+            objCountEl.textContent = objects.length;
+            updateHUD();
+        }
+        // Helper functions
+        function rotateY(x, z, angle) {
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return {
+                x: x * cos - z * sin,
+                z: x * sin + z * cos
+            };
+        }
+        function rotateX(y, z, angle) {
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return {
+                y: y * cos - z * sin,
+                z: y * sin + z * cos
+            };
+        }
+        function drawWireframeSpaceship(x, y, z, size, roll, pitch, thrustBoost) {
+            const verts = [
+                {x: 0, y: 0, z: size * 1.2}, // 0: Nose tip
+                {x: -size * 0.3, y: 0, z: size * 0.8}, // 1
+                {x: size * 0.3, y: 0, z: size * 0.8}, // 2
+                {x: 0, y: size * 0.2, z: size * 0.8}, // 3
+                {x: -size * 0.5, y: 0, z: 0}, // 4
+                {x: size * 0.5, y: 0, z: 0}, // 5
+                {x: 0, y: size * 0.3, z: 0}, // 6
+                {x: 0, y: -size * 0.3, z: 0}, // 7
+                {x: -size * 0.8, y: size * 0.4, z: 0.2}, // 8
+                {x: -size * 0.8, y: -size * 0.4, z: 0.2}, // 9
+                {x: size * 0.8, y: size * 0.4, z: 0.2}, // 10
+                {x: size * 0.8, y: -size * 0.4, z: 0.2}, // 11
+                {x: 0, y: size * 0.1, z: -size * 0.8}, // 12
+                {x: 0, y: -size * 0.1, z: -size * 0.8}, // 13
+                {x: -size * 0.2, y: 0, z: -size * 1.0}, // 14
+                {x: size * 0.2, y: 0, z: -size * 1.0}, // 15
+                // Enhanced: Added wing vertices
+                {x: -size * 0.6, y: size * 0.4, z: 0.4}, // 16: Left wing front
+                {x: -size * 1.2, y: 0, z: 0.4}, // 17: Left wing tip
+                {x: -size * 0.6, y: -size * 0.4, z: 0.4}, // 18: Left wing rear
+                {x: size * 0.6, y: size * 0.4, z: 0.4}, // 19: Right wing front
+                {x: size * 1.2, y: 0, z: 0.4}, // 20: Right wing tip
+                {x: size * 0.6, y: -size * 0.4, z: 0.4}, // 21: Right wing rear
+                // Enhanced: Added cockpit bubble points
+                {x: 0, y: 0, z: size * 1.0}, // 22: Cockpit top
+                {x: 0, y: 0, z: size * 0.9}, // 23: Cockpit bottom
+                // Enhanced: Added engine nacelle points
+                {x: -size * 0.4, y: size * 0.2, z: -size * 0.6}, // 24: Left engine front
+                {x: -size * 0.4, y: -size * 0.2, z: -size * 0.6}, // 25: Left engine rear
+                {x: size * 0.4, y: size * 0.2, z: -size * 0.6}, // 26: Right engine front
+                {x: size * 0.4, y: -size * 0.2, z: -size * 0.6} // 27: Right engine rear
+            ];
+            const rotated = verts.map(v => {
+                let {y: tempY, z: tempZ} = rotateX(v.y, v.z, pitch);
+                let {x: tempX, z: finalZ} = rotateY(v.x, tempZ, roll);
+                return {x: tempX, y: tempY, z: finalZ};
+            });
+            const points = rotated.map(v => {
+                const denom = Math.max(1, z + v.z); // Prevent deformation from small/negative denom
+                const px = x + (focal * v.x) / denom;
+                const py = y + (focal * v.y) / denom;
+                return {x: px, y: py};
+            });
+            // Enhanced: More detailed edges
+            const greenEdges = [
+                // Original forward structure
+                [0,1],[0,2],[0,3],[1,2],[1,3],[2,3],[1,4],[2,5],[3,6],
+                // Enhanced: Cross braces forward
+                [1,2],[3,1],[3,2],
+                [4,5],[4,7],[5,7],[6,7],[4,6],[5,6],
+                // Enhanced: Cockpit
+                [0,22],[22,23],[23,0],[1,22],[2,22],[3,23]
+            ];
+            const redEdges = [
+                // Original aft structure
+                [4,8],[8,9],[9,4],[5,11],[11,10],[10,5],[8,10],[9,11],
+                [7,13],[6,12],[12,13],[14,13],[15,12],[14,15],[4,14],[5,15],
+                // Enhanced: More bracing aft
+                [8,10],[9,11],[12,15],[13,14],
+                // Enhanced: Wings (mid body)
+                [4,16],[16,17],[17,18],[18,4], // Left wing
+                [5,19],[19,20],[20,21],[21,5], // Right wing
+                [16,19], // Wing cross
+                [17,20], // Wing tips connect? No, separate
+                // Enhanced: Engines
+                [14,24],[24,25],[25,14], // Left engine
+                [15,26],[26,27],[27,15], // Right engine
+                [24,26], // Engine cross front
+                [25,27] // Engine cross rear
+            ];
+            const blackEdges = [
+                // Original
+                [7,14],[7,15],
+                // Enhanced: Additional subtle lines
+                [6,12],[7,13]
+            ];
+            ctx.strokeStyle = '#0f0';
+            ctx.lineWidth = 1;
+            ctx.shadowBlur = 5;
+            ctx.shadowColor = '#0f0';
+            greenEdges.forEach(([a,b]) => {
+                // Only draw if both points are in front of camera
+                if (z + rotated[a].z > 0 && z + rotated[b].z > 0) {
+                    ctx.beginPath();
+                    ctx.moveTo(points[a].x, points[a].y);
+                    ctx.lineTo(points[b].x, points[b].y);
+                    ctx.stroke();
+                }
+            });
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = '#f00';
+            ctx.lineWidth = 1;
+            ctx.shadowBlur = 5;
+            ctx.shadowColor = '#f00';
+            redEdges.forEach(([a,b]) => {
+                if (z + rotated[a].z > 0 && z + rotated[b].z > 0) {
+                    ctx.beginPath();
+                    ctx.moveTo(points[a].x, points[a].y);
+                    ctx.lineTo(points[b].x, points[b].y);
+                    ctx.stroke();
+                }
+            });
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.lineWidth = 0.5;
+            blackEdges.forEach(([a,b]) => {
+                if (z + rotated[a].z > 0 && z + rotated[b].z > 0) {
+                    ctx.beginPath();
+                    ctx.moveTo(points[a].x, points[a].y);
+                    ctx.lineTo(points[b].x, points[b].y);
+                    ctx.stroke();
+                }
+            });
+            const glowIntensity = thrustBoost > 1.2 ? 1.5 : 1.0;
+            const glowPulse = 1 + 0.3 * Math.sin(Date.now() * 0.02);
+            const glowSize = size * 0.8 * glowIntensity * glowPulse;
+            // Enhanced: Glow on engines
+            [14, 15, 25, 27].forEach(engineIdx => {
+                if (z + rotated[engineIdx].z > 0) {
+                    const px = points[engineIdx].x;
+                    const py = points[engineIdx].y;
+                    const gradient = ctx.createRadialGradient(px, py, 0, px, py, glowSize);
+                    gradient.addColorStop(0, `rgba(255, 200, 0, ${0.8 * glowIntensity})`);
+                    gradient.addColorStop(0.6, `rgba(255, 100, 0, ${0.4 * glowIntensity})`);
+                    gradient.addColorStop(1, `rgba(255, 50, 0, 0)`);
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(px, py, glowSize, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            });
+            // Shield visual: pulsing blue glow around the ship
+            if (shieldTime > 0) {
+                const shieldPulse = 1 + 0.5 * Math.sin(Date.now() * 0.01);
+                const shieldRadius = 40 * shieldPulse;
+                const shieldGradient = ctx.createRadialGradient(x, y, 0, x, y, shieldRadius);
+                shieldGradient.addColorStop(0, `rgba(0, 255, 255, 0.6)`);
+                shieldGradient.addColorStop(0.7, `rgba(0, 100, 255, 0.3)`);
+                shieldGradient.addColorStop(1, `rgba(0, 0, 255, 0)`);
+                ctx.fillStyle = shieldGradient;
+                ctx.beginPath();
+                ctx.arc(x, y, shieldRadius, 0, Math.PI * 2);
+                ctx.fill();
+                // Outer ring for wireframe feel
+                ctx.strokeStyle = '#00ffff';
+                ctx.lineWidth = 1;
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = '#00ffff';
+                ctx.beginPath();
+                ctx.arc(x, y, shieldRadius, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+        }
+        function drawPlayerShip() {
+            const shakeX = cameraShake.x;
+            const shakeY = cameraShake.y;
+            const shipScreenX = canvas.width / 2 + player.x * 0.15 + shakeX; // Enhanced offset + shake
+            const shipScreenY = (canvas.height / 2) + 40 + player.y * 0.15 + shakeY;
+            const shipSize = 15 + (thrustBoost > 1.2 ? 2 : 0); // Reduced base size for smaller ship
+            const maxTilt = 0.3; // Reduced for less extreme rotations to prevent distortion
+            // Fixed: Flipped roll sign for intuitive left/right banking (positive x rolls right)
+            const rollAngle = (player.x / 200) * maxTilt;
+            // Fixed: Added pitch for up/down (negative y pitches nose up)
+            const pitchAngle = -(player.y / 200) * maxTilt;
+            // Keep original zoom (focal / 4)
+            const shipDepth = focal / 4;
+            drawWireframeSpaceship(
+                shipScreenX,
+                shipScreenY,
+                shipDepth,
+                shipSize,
+                rollAngle,
+                pitchAngle,
+                thrustBoost
+            );
+        }
+        // Wireframe functions
+        function drawWireframeOctahedron(proj, size, rotation, color) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.shadowBlur = 3;
+            ctx.shadowColor = color;
+            const cosR = Math.cos(rotation);
+            const sinR = Math.sin(rotation);
+            const verts = [
+                {x: 0, y: size, z: 0}, {x: size, y: 0, z: 0}, {x: 0, y: -size, z: 0}, {x: -size, y: 0, z: 0},
+                {x: 0, y: 0, z: size}, {x: 0, y: 0, z: -size}
+            ];
+            const rotated = verts.map(v => ({
+                x: v.x * cosR - v.z * sinR,
+                y: v.y,
+                z: v.x * sinR + v.z * cosR
+            }));
+            const points = rotated.map(v => {
+                const denom = Math.max(1, proj.z + v.z);
+                const px = proj.x + (focal * v.x) / denom;
+                const py = proj.y + (focal * v.y) / denom;
+                return {x: px, y: py};
+            });
+            const edges = [[0,1],[1,2],[2,3],[3,0],[4,0],[4,1],[4,2],[4,3],[5,0],[5,1],[5,2],[5,3]];
+            edges.forEach(([a,b]) => {
+                if (proj.z + rotated[a].z > 0 && proj.z + rotated[b].z > 0) {
+                    ctx.beginPath();
+                    ctx.moveTo(points[a].x, points[a].y);
+                    ctx.lineTo(points[b].x, points[b].y);
+                    ctx.stroke();
+                }
+            });
+            ctx.shadowBlur = 0;
+        }
+        function drawWireframeIcosahedron(proj, size, rotation, color) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.shadowBlur = 3;
+            ctx.shadowColor = color;
+            const phi = (1 + Math.sqrt(5)) / 2;
+            const a = 1 / 2;
+            const b = 1 / (2 * phi);
+            let verts = [
+                {x: 0, y: b, z: -a},
+                {x: b, y: a, z: 0},
+                {x: -b, y: a, z: 0},
+                {x: 0, y: b, z: a},
+                {x: 0, y: -b, z: a},
+                {x: -a, y: 0, z: b},
+                {x: a, y: 0, z: b},
+                {x: 0, y: -b, z: -a},
+                {x: a, y: 0, z: -b},
+                {x: -a, y: 0, z: -b},
+                {x: b, y: -a, z: 0},
+                {x: -b, y: -a, z: 0}
+            ];
+            verts = verts.map(v => {
+                const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+                return {
+                    x: (v.x / len) * size,
+                    y: (v.y / len) * size,
+                    z: (v.z / len) * size
+                };
+            });
+            const cosR = Math.cos(rotation);
+            const sinR = Math.sin(rotation);
+            const rotated = verts.map(v => ({
+                x: v.x * cosR - v.z * sinR,
+                y: v.y,
+                z: v.x * sinR + v.z * cosR
+            }));
+            const points = rotated.map(v => {
+                const denom = Math.max(1, proj.z + v.z);
+                const px = proj.x + (focal * v.x) / denom;
+                const py = proj.y + (focal * v.y) / denom;
+                return {x: px, y: py};
+            });
+            const edges = [
+                [0,1],[0,2],[0,7],[0,8],[0,9],
+                [1,2],[1,3],[1,6],[1,8],
+                [2,3],[2,5],[2,9],
+                [3,4],[3,5],[3,6],
+                [4,5],[4,6],[4,10],[4,11],
+                [5,9],[5,11],
+                [6,8],[6,10],
+                [7,8],[7,9],[7,10],[7,11],
+                [8,10],
+                [9,11],
+                [10,11]
+            ];
+            edges.forEach(([i, j]) => {
+                if (proj.z + rotated[i].z > 0 && proj.z + rotated[j].z > 0) {
+                    ctx.beginPath();
+                    ctx.moveTo(points[i].x, points[i].y);
+                    ctx.lineTo(points[j].x, points[j].y);
+                    ctx.stroke();
+                }
+            });
+            ctx.shadowBlur = 0;
+        }
+        function project3D(obj) {
+            let relX = obj.x - player.x;
+            let relY = obj.y - player.y;
+            let relZ = obj.z;
+            // Camera view is level: no roll or pitch applied to world projection
+            // (Ship tilts independently for visual feedback)
+            const screenX = canvas.width / 2 + (focal * relX) / relZ + cameraShake.x;
+            const screenY = canvas.height / 2 + (focal * relY) / relZ + cameraShake.y;
+            const screenSize = (focal * obj.size) / relZ;
+            return { x: screenX, y: screenY, size: Math.max(4, screenSize), z: relZ };
+        }
+        function drawStars() {
+            ctx.fillStyle = '#fff';
+            stars.forEach(star => {
+                const proj = project3D(star);
+                if (proj.z > 0) {
+                    const bright = star.brightness * (1000 / proj.z);
+                    ctx.globalAlpha = bright;
+                    ctx.fillRect(proj.x, proj.y, 1, 1);
+                }
+            });
+            ctx.globalAlpha = 1;
+        }
+        function drawNebulae() {
+            nebulae.forEach(nebula => {
+                const projCenter = project3D(nebula);
+                if (projCenter.z < 100) return;
+                nebula.particles.forEach(particle => {
+                    const pZ = nebula.z + particle.relZ;
+                    const pObj = {x: nebula.x + particle.relX, y: nebula.y + particle.relY, z: pZ, size: particle.size};
+                    const pProj = project3D(pObj);
+                    if (pProj.z <= 0) return;
+                    const color = `hsla(${200 + (particle.relX / nebula.size) * 20}, 50%, 20%, ${particle.alpha * (2000 / pProj.z)})`;
+                    ctx.fillStyle = color;
+                    ctx.globalAlpha = particle.alpha * (0.5 / (1 + (pProj.z / 2000)));
+                    ctx.shadowBlur = 2;
+                    ctx.shadowColor = color;
+                    ctx.fillRect(pProj.x - particle.size / 2, pProj.y - particle.size / 2, particle.size, particle.size);
+                    ctx.shadowBlur = 0;
+                });
+                ctx.globalAlpha = 1;
+            });
+        }
+        function drawParticles() {
+            particles.forEach(p => {
+                const proj = project3D(p);
+                if (proj.z > 0) {
+                    ctx.fillStyle = p.color;
+                    ctx.globalAlpha = p.life;
+                    ctx.shadowBlur = 2;
+                    ctx.shadowColor = p.color;
+                    ctx.fillRect(proj.x, proj.y, 2, 2);
+                    ctx.shadowBlur = 0;
+                }
+            });
+            ctx.globalAlpha = 1;
+        }
+        function drawExhaust() {
+            exhaustParticles.forEach(p => {
+                const proj = project3D(p);
+                if (proj.z > 0) {
+                    ctx.fillStyle = p.color;
+                    ctx.globalAlpha = p.life;
+                    ctx.shadowBlur = 3;
+                    ctx.shadowColor = p.color;
+                    ctx.fillRect(proj.x, proj.y, 3 * p.life, 3 * p.life);
+                    ctx.shadowBlur = 0;
+                }
+            });
+            ctx.globalAlpha = 1;
+        }
+        function drawObjectTrails() {
+            objects.forEach(obj => {
+                obj.trail.forEach(t => {
+                    const proj = project3D(t);
+                    if (proj.z > 0) {
+                        ctx.fillStyle = obj.color;
+                        ctx.globalAlpha = t.life * 0.5;
+                        ctx.shadowBlur = 1;
+                        ctx.shadowColor = obj.color;
+                        ctx.fillRect(proj.x, proj.y, 2, 2);
+                        ctx.shadowBlur = 0;
+                    }
+                });
+                ctx.globalAlpha = 1;
+            });
+        }
+        function drawObjects() {
+            drawObjectTrails(); // New: draw trails first
+            objects.forEach(obj => {
+                const proj = project3D(obj);
+                if (proj.x < -proj.size || proj.x > canvas.width + proj.size || proj.y < -proj.size || proj.y > canvas.height + proj.size || proj.z <= 0) return;
+                const pulse = (obj.type === 'crystal' || obj.type === 'fuel' || obj.type === 'coolant' || obj.type === 'shield') ? 1 + 0.2 * Math.sin(Date.now() * 0.01) : 1;
+                const modelSize = proj.size * pulse;
+                // Use a switch for varied rendering as proposed
+                switch (obj.type) {
+                    case 'asteroid':
+                        drawWireframeOctahedron({x: proj.x, y: proj.y, z: proj.z}, modelSize / 2, obj.rotation, obj.color);
+                        break;
+                    case 'crystal':
+                        drawWireframeIcosahedron({x: proj.x, y: proj.y, z: proj.z}, modelSize / 2, -obj.rotation, obj.color);
+                        break;
+                    case 'fuel':
+                    case 'coolant':
+                    case 'shield':
+                        drawWireframeOctahedron({x: proj.x, y: proj.y, z: proj.z}, modelSize / 3, obj.rotation * 2, obj.color);
+                        break;
+                }
+                // Increased distance for details: from 300 to 600 so you can see them from farther away
+                if (proj.z < 600) {
+                    // Improved clarity: 8px font with black outline for readability
+                    ctx.font = '8px Courier New';
+                    ctx.textAlign = 'center';
+                    let text = '';
+                    let textColor = '#f00';
+                    if (obj.type === 'crystal') {
+                        text = 'SPEED BOOST';
+                        textColor = '#0f0';
+                    } else if (obj.type === 'fuel') {
+                        text = 'FUEL';
+                        textColor = '#0f0';
+                    } else if (obj.type === 'coolant') {
+                        text = 'COOLANT';
+                        textColor = '#00ffff';
+                    } else if (obj.type === 'shield') {
+                        text = 'SHIELD';
+                        textColor = '#ffff00';
+                    } else {
+                        text = 'DANGER!';
+                        textColor = '#f00';
+                    }
+                    // Outline for clarity
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 1;
+                    ctx.strokeText(text, proj.x, proj.y + proj.size + 10);
+                    ctx.fillStyle = textColor;
+                    ctx.shadowBlur = 3;
+                    ctx.shadowColor = textColor;
+                    ctx.fillText(text, proj.x, proj.y + proj.size + 10);
+                    ctx.shadowBlur = 0;
+                }
+            });
+        }
+        function drawNebulaBg() {
+            const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, '#000011');
+            grad.addColorStop(1, '#220033');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = 'rgba(0, 255, 0, 0.02)';
+            for (let y = 0; y < canvas.height; y += 4) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+            if (lowFuelWarn || lowCoolWarn) {
+                const flash = Math.sin(Date.now() * 0.02) > 0 ? 0.3 : 0;
+                ctx.fillStyle = `rgba(255, 0, 0, ${flash})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+        }
+        function drawHUD() {
+            // Crosshair with shake
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2 - 5 + cameraShake.x, canvas.height / 2 + cameraShake.y);
+            ctx.lineTo(canvas.width / 2 + 5 + cameraShake.x, canvas.height / 2 + cameraShake.y);
+            ctx.moveTo(canvas.width / 2 + cameraShake.x, canvas.height / 2 - 5 + cameraShake.y);
+            ctx.lineTo(canvas.width / 2 + cameraShake.x, canvas.height / 2 + 5 + cameraShake.y);
+            ctx.stroke();
+        }
+        function endGame(reason = '') {
+            gameRunning = false;
+            gameOverStart = Date.now();
+            if (reason) {
+                gameOverEl.innerHTML = `<h2>${reason}</h2><p>SCORE: <span id="finalScore">0</span></p><button onclick="restartGame()">RESTART</button>`;
+            }
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('driftHigh', highScore);
+                highScoreEl.textContent = highScore;
+            }
+            finalScoreEl.textContent = score;
+            gameOverEl.style.display = 'block';
+        }
+        function restartGame() {
+            score = 0;
+            totalDist = 0;
+            fuel = 100;
+            cooling = 100;
+            shieldTime = 0;
+            gameSpeed = 1;
+            player.x = 0;
+            player.y = 0;
+            targetPlayer.x = 0;
+            targetPlayer.y = 0;
+            cameraRoll = 0;
+            cameraPitch = 0;
+            objects = [];
+            particles = [];
+            exhaustParticles = [];
+            cameraShake = { x: 0, y: 0 };
+            thrustBoost = 1.2;
+            isBoosting = false;
+            if (thrustOscillator) {
+                thrustGain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+                thrustGain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+                setTimeout(() => {
+                    if (thrustOscillator) {
+                        thrustOscillator.stop();
+                        thrustOscillator = null;
+                        thrustGain = null;
+                        thrustFilter = null;
+                    }
+                }, 500);
+            }
+            lastSpawn = 0;
+            lastObjectX = 0;
+            spawnCount = 0;
+            gameOverStart = 0;
+            lowFuelWarn = false;
+            lowCoolWarn = false;
+            fuelWarnEl.textContent = '';
+            coolWarnEl.textContent = '';
+            fuelWarnEl.className = '';
+            coolWarnEl.className = '';
+            scoreEl.textContent = score;
+            speedEl.textContent = gameSpeed.toFixed(1);
+            distEl.textContent = Math.floor(totalDist);
+            fuelEl.textContent = Math.floor(fuel);
+            coolEl.textContent = Math.floor(cooling);
+            shieldEl.textContent = 0;
+            objCountEl.textContent = 0;
+            updateHUD();
+            gameOverEl.style.display = 'none';
+            gameRunning = true;
+            gameLoop();
+        }
+        let lastTime = 0;
+        function gameLoop(currentTime = 0) {
+            const dt = (currentTime - lastTime) / 1000;
+            lastTime = currentTime;
+            if (gameRunning) {
+                updatePlayer(dt);
+                spawnObject();
+                updateObjects(dt);
+            }
+            drawNebulaBg();
+            drawStars();
+            drawNebulae();
+            drawObjects();
+            drawParticles();
+            drawExhaust();
+            drawHUD();
+            drawPlayerShip();
+            if (!gameRunning) {
+                const elapsed = Date.now() - gameOverStart;
+                if (elapsed < 600) {
+                    const flashOn = (Math.floor(elapsed / 150) % 2 === 0);
+                    if (flashOn) {
+                        ctx.fillStyle = '#fff';
+                        ctx.globalAlpha = 0.9;
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        ctx.globalAlpha = 1;
+                    }
+                } else {
+                    ctx.fillStyle = 'rgba(255, 0, 0, 0.4)';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                }
+            }
+            requestAnimationFrame(gameLoop);
+        }
+        gameLoop();
+    </script>
+</body>
+</html>
